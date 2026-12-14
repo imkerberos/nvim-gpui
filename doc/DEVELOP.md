@@ -6,8 +6,13 @@ the root [README](../README.md).
 
 ## Current development baseline
 
-The current development version is **0.7.3**. The main-window ownership is
-intentionally kept small:
+The frontend uses [GPUI 0.3.0](https://github.com/zed-industries/gpui/tree/v0.3.0).
+The `gpui` crate provides UI types and `gpui_platform` selects the backend.
+Keep both versions in sync. Enable runtime shaders, font-kit, Wayland and X11
+on the platform crate. Window creation returns a task. Await it before
+accessing the handle or reporting startup success.
+
+The main window owns the following views:
 
 ```text
 NvimGpui
@@ -27,7 +32,7 @@ dialogs; reusable controls belong in `widgets`.
 ## Development environment
 
 The repository uses a Nix flake and `direnv`. The flake follows the
-`nixos-26.05` nixpkgs channel and provides Rust, GPUI's native build
+`nixos-26.05` nixpkgs channel. The Rust overlay pins Rust 1.100.1. The shell provides GPUI's native build
 dependencies, Neovim, `lazy.nvim`, `snacks.nvim`, the Markdown Tree-sitter
 parser, ImageMagick, CMake, `just`, `gh`, and `gnumake`.
 
@@ -130,7 +135,7 @@ terminal. It installs the required tools automatically through `winget`:
 
 - Visual Studio 2022 Build Tools with **Desktop development with C++**, the
   MSVC v143 x64/x86 build tools, a Windows SDK, and CMake tools;
-- Rust through `rustup`;
+- Rust 1.100 or newer through `rustup`;
 - Git for Windows (Git Bash is optional);
 - CMake, Python 3.11+, `just`, Inno Setup, 7-Zip, and aria2;
 - Neovim 0.10 or newer.
@@ -273,13 +278,15 @@ the caches retain font-selection decisions, not visual cells or rendered
 lines. The shaped-line cache is separate and is keyed by the text, font runs,
 colors, underline, and strikethrough attributes.
 
-On macOS and Windows, the renderer can pass an explicit font cascade to the
-native text backend. When a cell contains characters from different families,
-the cascade remains available so the backend can shape the mixed content. On
-Linux, the GPUI text backend does not currently forward `Font.fallbacks` to
-cosmic-text, so nvim-gpui resolves coverage itself and splits a mixed cell into
-explicit font runs. This platform-specific split is required for correctness;
-it is not a second user-configurable fallback model.
+GPUI 0.3.0 supports explicit font cascades on Linux, macOS and Windows.
+When characters in one cell need different faces, pass the whole cell to the
+backend with its fallback chain. This keeps combining marks and emoji
+sequences together. The grid merges adjacent cells with the same style
+before building a text run.
+
+Cell height uses ascent plus descent with a 1.2 em minimum, then applies
+Neovim's `linespace` and rounds up. GPUI's public text system does not expose
+the line gap of a resolved font.
 
 ### Nerd Font fallback is separate
 
@@ -290,14 +297,13 @@ select how Nerd Font cells are handled:
 - `None` leaves the cell on the regular resolved chain;
 - `Auto` uses the bundled symbol font only when the regular font lacks the
   glyph; and
-- `Force` always uses the selected bundled symbol font for Nerd Font cells.
+- `Force` skips the coverage check and requests the bundled symbol font.
 
-Linux and Windows address the bundled symbol font directly because their GPUI
-backends cannot reliably use the in-memory bundled family as an explicit
-cascade. macOS and other native-cascade backends keep the configured primary
-font and add the symbol family as a fallback when the selected mode requires
-it. This path is intentionally independent from normal, italic, bold, and
-bold-italic text fallback.
+DirectWrite builds its fallback mapping from the system font collection.
+Windows therefore selects the bundled face directly. On macOS and Linux,
+GPUI checks for a Latin `m` when loading primary faces. The renderer keeps
+the primary face and puts the symbol family first in the fallback list.
+A glyph already present in the primary face can still take precedence.
 
 ## just tasks
 
@@ -639,7 +645,7 @@ GUI windows, and platform packaging:
 | `src/app/clipboard.rs` | Clipboard bridge for local paste and remote Neovim register requests. |
 | `src/editor/image_store.rs` | Kitty image transfer decoding, assets, placements, placeholders, and bounded image storage. |
 | `src/logging.rs` | Asynchronous application logging. |
-| `src/update_check.rs` | GitHub stable-release lookup and HTTP client adapter used by Settings. |
+| `src/update_check.rs` | GitHub release lookup for Settings using a blocking HTTP worker. |
 | `src/settings.rs`, `src/platform.rs`, `src/helper.rs`, `src/widgets.rs` | Persistent settings, platform integration, CLI helper installation, and shared GUI widgets. |
 | `config/nvim-gpui/` | Isolated Neovim configuration used by the development shell. |
 | `packaging/rime/` | librime source-build manifests/builders and curated starter-data selection. |

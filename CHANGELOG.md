@@ -2,6 +2,22 @@
 
 All notable changes to nvim-gpui are documented here.
 
+## [Unreleased]
+
+### Changed
+
+- Migrated to standalone GPUI 0.3.0 and asynchronous window creation.
+  Building from source now requires Rust 1.100 or newer.
+- Use the Linux text backend's font cascade for mixed glyphs within a cell.
+  Adjacent cells with matching styles share a text run.
+- Check for stable GitHub releases with downloadable assets in a background
+  worker without relying on Zed's HTTP client.
+
+### Fixed
+
+- Coalesce repeated Settings and About requests while a window is opening.
+- Recognize GPUI's Linux headless mode and report wgpu adapter failures.
+
 ## [0.8.2] - 2026-11-19
 
 ### Fixed
