@@ -727,7 +727,7 @@ impl NvimGpui {
         }
 
         if let Some(focus_handle) = self.window.focus_handle.as_ref() {
-            window.focus(focus_handle);
+            window.focus(focus_handle, cx);
         }
         let target = self.editor.mouse_target_at(event.position, window);
         self.editor.input.mouse_capture = target.map(|target| target.grid_id);
@@ -800,7 +800,7 @@ impl NvimGpui {
 
     pub(super) fn on_scroll_wheel(
         &mut self,
-        event: &ScrollWheelEvent,
+        event: &ScrollEvent,
         window: &mut Window,
         _cx: &mut Context<Self>,
     ) {

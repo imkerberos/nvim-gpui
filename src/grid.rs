@@ -1,7 +1,7 @@
 use crate::{editor::image_store::is_kitty_placeholder, settings::FallbackMode};
 use gpui::{
     fill, font, point, px, rgb, size, App, Bounds, Corners, Element, ElementId, Font,
-    FontFallbacks, GlobalElementId, Hsla, IntoElement, LayoutId, Pixels, ShapedLine, SharedString,
+    FontFallbacks, GlobalElementId, Hsla, LayoutId, Pixels, ShapedLine, SharedString,
     StrikethroughStyle, Style, TextRun, UnderlineStyle, Window,
 };
 use std::{

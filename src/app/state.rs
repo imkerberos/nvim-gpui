@@ -3,7 +3,6 @@ use crate::settings;
 use crate::update_check;
 use gpui::Task;
 use std::path::PathBuf;
-use std::sync::Arc;
 
 /// State owned by the application coordinator rather than by an auxiliary
 /// window. Editor protocol and presentation state live in `EditorRuntime`.
@@ -16,7 +15,6 @@ pub(crate) struct AppState {
     pub(crate) settings_save_error: Option<String>,
     pub(crate) cli_install_error: Option<String>,
     pub(crate) update_status: update_check::Status,
-    pub(crate) update_http_client: Option<Arc<dyn gpui::http_client::HttpClient>>,
     pub(crate) update_check_task: Option<Task<()>>,
     pub(crate) logger: Option<flexi_logger::LoggerHandle>,
 }

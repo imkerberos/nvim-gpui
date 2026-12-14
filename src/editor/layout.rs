@@ -4,7 +4,7 @@ use crate::app::{
     DEFAULT_GRID_LINE_HEIGHT, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH,
     PREFERRED_SYSTEM_MONOSPACE_FONTS, PREFERRED_SYSTEM_WIDE_FONTS, THEMED_TITLEBAR_HEIGHT,
 };
-use gpui::{font, px, size, Pixels, Window, WindowTextSystem};
+use gpui::{font, px, size, Pixels, TextSystem, Window};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct GuiFontSpec {
@@ -192,7 +192,7 @@ impl EditorRuntime {
     }
 }
 
-pub(crate) fn system_font_families(text_system: &WindowTextSystem) -> (Vec<String>, Vec<String>) {
+pub(crate) fn system_font_families(text_system: &TextSystem) -> (Vec<String>, Vec<String>) {
     let font_size = px(DEFAULT_GRID_FONT_SIZE);
     let mut monospace_families = Vec::new();
     let mut unicode_families = Vec::new();
@@ -216,11 +216,7 @@ pub(crate) fn system_font_families(text_system: &WindowTextSystem) -> (Vec<Strin
 
 const UNICODE_FONT_SAMPLE: &[char] = &['中', '文', '日', '本', '한', '🙂'];
 
-fn supports_unicode_family(
-    text_system: &WindowTextSystem,
-    family: &str,
-    font_size: Pixels,
-) -> bool {
+fn supports_unicode_family(text_system: &TextSystem, family: &str, font_size: Pixels) -> bool {
     let requested_font = font(family.to_owned());
     let font_id = text_system.resolve_font(&requested_font);
 
@@ -264,7 +260,7 @@ pub(crate) fn is_monospace_family(window: &Window, family: &str, font_size: Pixe
 }
 
 fn is_monospace_family_with_text_system(
-    text_system: &WindowTextSystem,
+    text_system: &TextSystem,
     family: &str,
     font_size: Pixels,
 ) -> bool {
@@ -434,7 +430,7 @@ pub(crate) fn line_height_from_metrics(
 ) -> Pixels {
     let minimum_line_height = font_size * 1.2;
 
-    // GPUI 0.2.2 does not expose the font's line-gap metric. Use the actual
+    // WindowTextSystem exposes ascent and descent but no line gap. Use the actual
     // glyph metrics and a compact 1.2em minimum cell height instead of
     // scaling a historical default ratio. Neovim's `linespace` remains the
     // only user-configured extra spacing.

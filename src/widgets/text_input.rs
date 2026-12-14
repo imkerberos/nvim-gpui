@@ -402,14 +402,6 @@ struct TextInputPrepaintState {
     hitbox: gpui::Hitbox,
 }
 
-impl IntoElement for TextInputText {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextInputText {
     type RequestLayoutState = ();
     type PrepaintState = TextInputPrepaintState;
@@ -535,7 +527,7 @@ impl Element for TextInputText {
                 rgb(ACCENT),
             ));
         }
-        let _ = line.paint(origin, line_height, window, cx);
+        let _ = line.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx);
 
         if self.editing && self.selection.is_empty() && self.focus_handle.is_focused(window) {
             let cursor_x = line.x_for_index(self.display.cursor_display_index());
@@ -659,8 +651,8 @@ pub(crate) fn text_input(config: TextInputConfig) -> Stateful<gpui::Div> {
         .id(id)
         .w_full()
         .min_w_0()
-        .flex_grow()
-        .flex_shrink()
+        .flex_grow(1.0)
+        .flex_shrink(1.0)
         .flex_basis(relative(0.0))
         .overflow_hidden()
         .h(px(36.0))

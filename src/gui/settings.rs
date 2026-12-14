@@ -268,7 +268,7 @@ impl SettingsWindow {
         input.move_to(cursor.unwrap_or(input.value.len()), false);
         self.rime_path_editing = Some(RimePathEdit { field, input });
         self.rime_test_status = None;
-        self.rime_path_focus_handles[field.index()].focus(window);
+        self.rime_path_focus_handles[field.index()].focus(window, cx);
         cx.notify();
     }
 

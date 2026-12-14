@@ -249,7 +249,7 @@ impl Render for SettingsWindow {
             .hover(|style| style.border_color(rgb(ACCENT)))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.recording_paste_shortcut = true;
-                this.paste_shortcut_focus_handle.focus(window);
+                this.paste_shortcut_focus_handle.focus(window, cx);
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -341,7 +341,7 @@ impl Render for SettingsWindow {
             .hover(|style| style.border_color(rgb(ACCENT)))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.recording_rime_toggle_shortcut = true;
-                this.rime_toggle_shortcut_focus_handle.focus(window);
+                this.rime_toggle_shortcut_focus_handle.focus(window, cx);
                 cx.notify();
             }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -904,7 +904,7 @@ impl Render for SettingsWindow {
                 let task = cx.background_spawn(async move { helper::install() });
                 cx.spawn(async move |cx| {
                     let result = task.await;
-                    let _ = source.update(cx, |view, cx| {
+                    source.update(cx, |view, cx| {
                         view.app.set_cli_install_error(result.err());
                         cx.notify();
                     });

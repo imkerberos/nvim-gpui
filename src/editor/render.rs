@@ -544,7 +544,7 @@ impl NvimGpui {
             .on_any_mouse_down(cx.listener(Self::on_mouse_down))
             .capture_any_mouse_up(cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel));
+            .on_scroll(cx.listener(Self::on_scroll_wheel));
 
         if grid_ready {
             // This render consumes the newest committed models. A subsequent

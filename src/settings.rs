@@ -7,6 +7,15 @@
 
 use std::{env, fs, path::PathBuf};
 
+// Settings are also parsed before GPUI creates the application.
+const SHORTCUT_OS: gpui::OperatingSystem = if cfg!(target_os = "macos") {
+    gpui::OperatingSystem::Mac
+} else if cfg!(target_os = "windows") {
+    gpui::OperatingSystem::Windows
+} else {
+    gpui::OperatingSystem::Linux
+};
+
 const SETTINGS_FILE_ENV: &str = "NVIM_GPUI_SETTINGS_FILE";
 pub const DEFAULT_IMAGE_CACHE_SIZE_MB: u32 = 128;
 pub const IMAGE_CACHE_SIZE_OPTIONS_MB: &[u32] = &[64, 128, 256, 512, 1024];
@@ -94,8 +103,8 @@ impl PasteShortcut {
         match self {
             Self::CmdV => "Cmd-V".to_owned(),
             Self::CtrlV => "Ctrl-V".to_owned(),
-            Self::Custom(key) => gpui::Keystroke::parse(key)
-                .map(|keystroke| keystroke.to_string())
+            Self::Custom(key) => gpui::Keystroke::parse_with_os(key, SHORTCUT_OS)
+                .map(|keystroke| keystroke.display(SHORTCUT_OS).to_string())
                 .unwrap_or_else(|_| key.clone()),
             Self::Disabled => "Disabled".to_owned(),
         }
@@ -107,7 +116,7 @@ impl PasteShortcut {
             "ctrl-v" => Some(Self::CtrlV),
             "disabled" => Some(Self::Disabled),
             _ => {
-                let keystroke = gpui::Keystroke::parse(value).ok()?;
+                let keystroke = gpui::Keystroke::parse_with_os(value, SHORTCUT_OS).ok()?;
                 keystroke
                     .modifiers
                     .modified()
@@ -121,7 +130,7 @@ impl PasteShortcut {
             return None;
         }
 
-        let key = keystroke.unparse();
+        let key = keystroke.unparse(SHORTCUT_OS);
         Some(match key.as_str() {
             "cmd-v" => Self::CmdV,
             "ctrl-v" => Self::CtrlV,
@@ -136,7 +145,7 @@ impl PasteShortcut {
     fn parsed_keystroke(&self) -> Option<gpui::Keystroke> {
         match self {
             Self::Disabled => None,
-            _ => gpui::Keystroke::parse(self.key()).ok(),
+            _ => gpui::Keystroke::parse_with_os(self.key(), SHORTCUT_OS).ok(),
         }
     }
 
@@ -252,14 +261,14 @@ impl RimeToggleShortcut {
 
     pub fn label(&self) -> String {
         match self {
-            Self::PlatformDefault => gpui::Keystroke::parse(self.key())
-                .map(|keystroke| keystroke.to_string())
+            Self::PlatformDefault => gpui::Keystroke::parse_with_os(self.key(), SHORTCUT_OS)
+                .map(|keystroke| keystroke.display(SHORTCUT_OS).to_string())
                 .unwrap_or_else(|_| self.key().to_owned()),
             Self::CmdBackslash => "Cmd-\\".to_owned(),
             Self::CtrlBackslash => "Ctrl-\\".to_owned(),
             Self::CtrlSpace => "Ctrl-Space".to_owned(),
-            Self::Custom(key) => gpui::Keystroke::parse(key)
-                .map(|keystroke| keystroke.to_string())
+            Self::Custom(key) => gpui::Keystroke::parse_with_os(key, SHORTCUT_OS)
+                .map(|keystroke| keystroke.display(SHORTCUT_OS).to_string())
                 .unwrap_or_else(|_| key.clone()),
             Self::Disabled => "Disabled".to_owned(),
         }
@@ -272,7 +281,7 @@ impl RimeToggleShortcut {
             "ctrl-space" => Some(Self::CtrlSpace),
             "disabled" => Some(Self::Disabled),
             _ => {
-                let keystroke = gpui::Keystroke::parse(value).ok()?;
+                let keystroke = gpui::Keystroke::parse_with_os(value, SHORTCUT_OS).ok()?;
                 keystroke
                     .modifiers
                     .modified()
@@ -286,7 +295,7 @@ impl RimeToggleShortcut {
             return None;
         }
 
-        let key = keystroke.unparse();
+        let key = keystroke.unparse(SHORTCUT_OS);
         Some(match key.as_str() {
             "cmd-\\" => Self::CmdBackslash,
             "ctrl-\\" => Self::CtrlBackslash,
@@ -302,7 +311,7 @@ impl RimeToggleShortcut {
     fn parsed_keystroke(&self) -> Option<gpui::Keystroke> {
         match self {
             Self::Disabled => None,
-            _ => gpui::Keystroke::parse(self.key()).ok(),
+            _ => gpui::Keystroke::parse_with_os(self.key(), SHORTCUT_OS).ok(),
         }
     }
 
@@ -785,7 +794,7 @@ mod tests {
     #[test]
     fn paste_shortcut_accepts_custom_modified_keystrokes() {
         let keystroke = gpui::Keystroke::parse("cmd-shift-v").expect("shortcut should parse");
-        let key = keystroke.unparse();
+        let key = keystroke.unparse(super::SHORTCUT_OS);
         let shortcut = PasteShortcut::from_keystroke(&keystroke).expect("shortcut is modified");
 
         assert_eq!(shortcut, PasteShortcut::Custom(key.clone()));
@@ -808,7 +817,8 @@ mod tests {
     fn rime_toggle_shortcut_matches_and_rejects_unmodified_keys() {
         let platform_default = RimeToggleShortcut::default();
         let platform_default_key =
-            gpui::Keystroke::parse(platform_default.key()).expect("default shortcut should parse");
+            gpui::Keystroke::parse_with_os(platform_default.key(), super::SHORTCUT_OS)
+                .expect("default shortcut should parse");
         let ctrl_space = gpui::Keystroke::parse("ctrl-space").expect("ctrl-space should parse");
         let ctrl_shift_space =
             gpui::Keystroke::parse("ctrl-shift-space").expect("shortcut should parse");
@@ -837,7 +847,7 @@ mod tests {
             Some(RimeToggleShortcut::CtrlBackslash)
         );
         let cmd_backslash = gpui::Keystroke::parse("cmd-\\").expect("cmd-backslash should parse");
-        let cmd_backslash_key = cmd_backslash.unparse();
+        let cmd_backslash_key = cmd_backslash.unparse(super::SHORTCUT_OS);
         assert_eq!(
             RimeToggleShortcut::from_keystroke(&cmd_backslash),
             RimeToggleShortcut::parse(&cmd_backslash_key)

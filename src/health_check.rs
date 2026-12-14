@@ -10,7 +10,7 @@ use std::{
 #[cfg(target_os = "linux")]
 use std::fs;
 
-use gpui::{AppContext, Application, EmptyView, GpuSpecs, WindowOptions};
+use gpui::{AppContext, EmptyView, GpuSpecs, WindowOptions};
 
 #[derive(Debug)]
 struct CommandProbe {
@@ -91,7 +91,7 @@ fn gpui_backend() -> &'static str {
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     {
-        return "Vulkan";
+        return "wgpu (Vulkan/OpenGL)";
     }
 
     #[allow(unreachable_code)]
@@ -101,8 +101,8 @@ fn gpui_backend() -> &'static str {
 fn display_context() -> String {
     #[cfg(target_os = "linux")]
     {
-        if env::var_os("ZED_HEADLESS").is_some() {
-            return "headless (ZED_HEADLESS is set)".to_owned();
+        if env::var_os("GPUI_HEADLESS").is_some() {
+            return "headless (GPUI_HEADLESS is set)".to_owned();
         }
         if env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty()) {
             return "Wayland".to_owned();
@@ -223,7 +223,7 @@ fn print_probe_output(output: &str) {
 
 #[cfg(target_os = "linux")]
 fn can_probe_window() -> bool {
-    env::var_os("ZED_HEADLESS").is_none()
+    env::var_os("GPUI_HEADLESS").is_none()
         && (env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
             || env::var_os("DISPLAY").is_some_and(|value| !value.is_empty()))
 }
@@ -235,7 +235,7 @@ fn can_probe_window() -> bool {
 
 fn probe_gpui_window() -> Result<Option<GpuSpecs>, String> {
     let application =
-        panic::catch_unwind(AssertUnwindSafe(Application::new)).map_err(|payload| {
+        panic::catch_unwind(AssertUnwindSafe(gpui_platform::application)).map_err(|payload| {
             crate::startup_diagnostics::report_panic(payload.as_ref());
             let error = "GPUI application initialization panicked";
             print_gpui_probe_failure(error);
@@ -246,25 +246,29 @@ fn probe_gpui_window() -> Result<Option<GpuSpecs>, String> {
     let result_for_callback = result.clone();
     let run_result = panic::catch_unwind(AssertUnwindSafe(|| {
         application.run(move |cx| {
-            let window_result = cx
-                .open_window(
-                    WindowOptions {
-                        show: false,
-                        focus: false,
-                        ..Default::default()
-                    },
-                    |_, cx| cx.new(|_| EmptyView),
-                )
-                .map_err(|error| error.to_string())
-                .and_then(|window| {
-                    window
-                        .update(cx, |_, window, _| window.gpu_specs())
-                        .map_err(|error| error.to_string())
-                });
-            print_gpui_probe_result(&window_result);
-            let _ = io::stdout().flush();
-            *result_for_callback.borrow_mut() = Some(window_result);
-            cx.quit();
+            cx.spawn(async move |cx| {
+                let window_result = cx
+                    .open_window(
+                        WindowOptions {
+                            show: false,
+                            focus: false,
+                            ..Default::default()
+                        },
+                        |_, cx| cx.new(|_| EmptyView),
+                    )
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|window| {
+                        window
+                            .update(cx, |_, window, _| window.gpu_specs())
+                            .map_err(|error| error.to_string())
+                    });
+                print_gpui_probe_result(&window_result);
+                let _ = io::stdout().flush();
+                *result_for_callback.borrow_mut() = Some(window_result);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
         });
     }));
 

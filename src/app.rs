@@ -95,6 +95,13 @@ pub(crate) const MD_ICON_CLOSE_ASSET: &str = "material-icons/close.svg";
 pub(crate) const DEBUG_WINDOW_HEIGHT: f32 = 240.0;
 pub(crate) const MAX_EVENTS_PER_UI_UPDATE: usize = 2048;
 
+#[derive(Clone, Copy)]
+pub(crate) enum AuxiliaryWindow {
+    Closed,
+    Opening,
+    Open(AnyWindowHandle),
+}
+
 /// Window-facing state owned by the application root.
 pub(crate) struct WindowRuntime {
     pub(crate) focus_handle: Option<FocusHandle>,
@@ -107,8 +114,8 @@ pub(crate) struct WindowRuntime {
     pub(crate) file_drop_notice_generation: u64,
     pub(crate) file_drop_notice_task: Option<Task<()>>,
     pub(crate) window_bounds_subscription: Option<Subscription>,
-    pub(crate) settings_window: Option<AnyWindowHandle>,
-    pub(crate) about_window: Option<AnyWindowHandle>,
+    pub(crate) settings_window: AuxiliaryWindow,
+    pub(crate) about_window: AuxiliaryWindow,
 }
 
 impl Default for WindowRuntime {
@@ -124,27 +131,9 @@ impl Default for WindowRuntime {
             file_drop_notice_generation: 0,
             file_drop_notice_task: None,
             window_bounds_subscription: None,
-            settings_window: None,
-            about_window: None,
+            settings_window: AuxiliaryWindow::Closed,
+            about_window: AuxiliaryWindow::Closed,
         }
-    }
-}
-
-impl WindowRuntime {
-    pub(crate) fn settings_window_handle(&self) -> Option<AnyWindowHandle> {
-        self.settings_window
-    }
-
-    pub(crate) fn set_settings_window_handle(&mut self, handle: AnyWindowHandle) {
-        self.settings_window = Some(handle);
-    }
-
-    pub(crate) fn about_window_handle(&self) -> Option<AnyWindowHandle> {
-        self.about_window
-    }
-
-    pub(crate) fn set_about_window_handle(&mut self, handle: AnyWindowHandle) {
-        self.about_window = Some(handle);
     }
 }
 

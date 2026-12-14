@@ -9,13 +9,18 @@ use crate::app::{themed_titlebar_options, themed_window_decorations};
 use crate::gui::DebugWindow;
 use crate::{
     nvim::{self, ConnectionSpec},
-    platform, settings, update_check, CliOptions, NvimConnection,
+    platform, settings, CliOptions, NvimConnection,
 };
 use gpui::{
-    point, px, size, App, AppContext, Application, AssetSource, Bounds, Entity, SharedString,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    point, px, size, App, AppContext, AssetSource, Bounds, Entity, SharedString, WindowBounds,
+    WindowKind, WindowOptions,
 };
-use std::{borrow::Cow, cell::RefCell, ffi::OsString, rc::Rc};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    ffi::OsString,
+    rc::Rc,
+};
 
 struct AppAssets;
 
@@ -89,20 +94,17 @@ pub(crate) fn run(
 
     log::info!(target: "nvim_gpui::startup", "starting GPUI application");
     let application = crate::startup_diagnostics::run_with_diagnostics(|| {
-        Application::new()
-            .with_assets(AppAssets)
-            .with_http_client(update_check::http_client())
+        gpui_platform::application().with_assets(AppAssets)
     });
     application.on_reopen(move |cx| {
         let Some(view) = reopen_view_for_handler.borrow().clone() else {
             return;
         };
-        if let Err(error) = open_main_window(view, startup_maximized, cx) {
-            log::error!(target: "nvim_gpui::startup", "failed to reopen main window: {error}");
-            return;
-        }
-        log::info!(target: "nvim_gpui::startup", "main window reopened");
-        cx.activate(true);
+        cx.spawn(async move |cx| {
+            if let Err(error) = open_main_window(view, startup_maximized, cx).await {
+                log::error!(target: "nvim_gpui::startup", "failed to reopen main window: {error:#}");
+            }
+        }).detach();
     });
     application.on_open_urls(move |urls| {
         let count = urls.len();
@@ -116,6 +118,8 @@ pub(crate) fn run(
             log::info!(target: "nvim_gpui::startup", "received {} file-open URL(s)", count);
         }
     });
+    let started = Rc::new(Cell::new(false));
+    let launched = started.clone();
     crate::startup_diagnostics::run_with_diagnostics(|| {
         application.run(move |cx: &mut App| {
             let nerd_font_registered = match platform::register_bundled_fonts(cx) {
@@ -131,16 +135,14 @@ pub(crate) fn run(
                 eprintln!("[platform] {error}");
             }
 
-            let update_http_client = cx.http_client();
             let nvim_view = cx.new(|cx| {
                 NvimGpui::new(
                     connection,
                     cx,
                     nerd_font_registered,
-                    app_settings.clone(),
+                    app_settings,
                     startup_maximized,
                     logger,
-                    update_http_client,
                 )
             });
             nvim_view.update(cx, |view, cx| {
@@ -149,75 +151,96 @@ pub(crate) fn run(
             });
             *reopen_view.borrow_mut() = Some(nvim_view.clone());
 
-            open_main_window(nvim_view.clone(), startup_maximized, cx)
-                .expect("failed to open nvim-gpui window");
+            cx.spawn(async move |cx| {
+                if let Err(error) = open_main_window(nvim_view.clone(), startup_maximized, cx).await {
+                    let message = format!("failed to open main window: {error:#}");
+                    crate::startup_diagnostics::report_failure(&message);
+                    cx.update(|cx| cx.quit());
+                    return;
+                }
 
-            if show_debug_window {
-                let main_bounds = Bounds::centered(
-                    None,
-                    initial_window_size_for_grid(DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT),
-                    cx,
-                );
-                let debug_height = px(DEBUG_WINDOW_HEIGHT);
-                let debug_y = if main_bounds.origin.y > debug_height + px(8.0) {
-                    main_bounds.origin.y - debug_height - px(8.0)
-                } else {
-                    px(8.0)
-                };
-                let debug_bounds = Bounds::new(
-                    point(main_bounds.origin.x, debug_y),
-                    size(main_bounds.size.width, debug_height),
-                );
-
-                cx.open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(debug_bounds)),
-                        titlebar: Some(themed_titlebar_options("nvim-gpui debug")),
-                        window_decorations: themed_window_decorations(),
-                        kind: WindowKind::Floating,
-                        focus: false,
-                        is_resizable: false,
-                        ..Default::default()
-                    },
-                    |_, cx| cx.new(|cx| DebugWindow::new(nvim_view.clone(), cx)),
-                )
-                .expect("failed to open nvim-gpui debug window");
-            }
-
-        cx.activate(true);
+                launched.set(true);
+                if show_debug_window {
+                    if let Err(error) = open_debug_window(nvim_view, cx).await {
+                        log::error!("failed to open debug window: {error:#}");
+                    }
+                }
+            }).detach();
         });
     });
-    true
+    started.get()
 }
 
-fn open_main_window(
+async fn open_debug_window(
     nvim_view: Entity<NvimGpui>,
-    startup_maximized: bool,
-    cx: &mut App,
-) -> gpui::Result<WindowHandle<NvimGpui>> {
-    let bounds = Bounds::centered(
-        None,
-        initial_window_size_for_grid(DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT),
-        cx,
+    cx: &mut gpui::AsyncApp,
+) -> gpui::Result<()> {
+    let main_bounds = cx.update(|cx| {
+        Bounds::centered(
+            None,
+            initial_window_size_for_grid(DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT),
+            cx,
+        )
+    });
+    let debug_height = px(DEBUG_WINDOW_HEIGHT);
+    let debug_y = if main_bounds.origin.y > debug_height + px(8.0) {
+        main_bounds.origin.y - debug_height - px(8.0)
+    } else {
+        px(8.0)
+    };
+    let debug_bounds = Bounds::new(
+        point(main_bounds.origin.x, debug_y),
+        size(main_bounds.size.width, debug_height),
     );
-    let close_guard_view = nvim_view.downgrade();
-    let main_window = cx.open_window(
+
+    cx.open_window(
         WindowOptions {
-            window_bounds: Some(if startup_maximized {
-                WindowBounds::Maximized(bounds)
-            } else {
-                WindowBounds::Windowed(bounds)
-            }),
-            titlebar: Some(themed_titlebar_options(DEFAULT_WINDOW_TITLE)),
+            window_bounds: Some(WindowBounds::Windowed(debug_bounds)),
+            titlebar: Some(themed_titlebar_options("nvim-gpui debug")),
             window_decorations: themed_window_decorations(),
-            #[cfg(target_os = "linux")]
-            app_id: Some("nvim-gpui".to_owned()),
-            is_resizable: true,
-            window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
+            kind: WindowKind::Floating,
+            focus: false,
+            is_resizable: false,
             ..Default::default()
         },
-        move |_, _| nvim_view.clone(),
-    )?;
+        move |_, cx| cx.new(|cx| DebugWindow::new(nvim_view, cx)),
+    )
+    .await?;
+    Ok(())
+}
+
+async fn open_main_window(
+    nvim_view: Entity<NvimGpui>,
+    startup_maximized: bool,
+    cx: &mut gpui::AsyncApp,
+) -> gpui::Result<()> {
+    let bounds = cx.update(|cx| {
+        Bounds::centered(
+            None,
+            initial_window_size_for_grid(DEFAULT_GRID_WIDTH, DEFAULT_GRID_HEIGHT),
+            cx,
+        )
+    });
+    let close_guard_view = nvim_view.downgrade();
+    let main_window = cx
+        .open_window(
+            WindowOptions {
+                window_bounds: Some(if startup_maximized {
+                    WindowBounds::Maximized(bounds)
+                } else {
+                    WindowBounds::Windowed(bounds)
+                }),
+                titlebar: Some(themed_titlebar_options(DEFAULT_WINDOW_TITLE)),
+                window_decorations: themed_window_decorations(),
+                #[cfg(target_os = "linux")]
+                app_id: Some("nvim-gpui".to_owned()),
+                is_resizable: true,
+                window_min_size: Some(size(px(MIN_WINDOW_WIDTH), px(MIN_WINDOW_HEIGHT))),
+                ..Default::default()
+            },
+            move |_, _| nvim_view,
+        )
+        .await?;
 
     main_window.update(cx, move |view, window, cx| {
         window.on_window_should_close(cx, move |_, cx| {
@@ -235,10 +258,11 @@ fn open_main_window(
         );
         view.sync_nvim_size(window, cx);
         if let Some(focus_handle) = view.window.focus_handle.as_ref() {
-            window.focus(focus_handle);
+            window.focus(focus_handle, cx);
         }
     })?;
 
     log::info!(target: "nvim_gpui::startup", "main window opened");
-    Ok(main_window)
+    cx.update(|cx| cx.activate(true));
+    Ok(())
 }

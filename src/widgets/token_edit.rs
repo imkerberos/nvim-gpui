@@ -172,7 +172,7 @@ pub(crate) fn token_edit(config: TokenEditConfig) -> impl IntoElement {
         token_field = token_field.child(
             div()
                 .id(ElementId::NamedChild(
-                    Box::new(id.clone()),
+                    std::sync::Arc::new(id.clone()),
                     format!("token-{index}").into(),
                 ))
                 .max_w(px(240.0))
@@ -222,7 +222,7 @@ pub(crate) fn token_edit(config: TokenEditConfig) -> impl IntoElement {
     if list_open {
         let mut options = div()
             .id(ElementId::NamedChild(
-                Box::new(id.clone()),
+                std::sync::Arc::new(id.clone()),
                 "options".into(),
             ))
             .w_full()
@@ -230,7 +230,7 @@ pub(crate) fn token_edit(config: TokenEditConfig) -> impl IntoElement {
             .flex_col()
             .max_h(px(320.0))
             .overflow_y_scroll()
-            .on_scroll_wheel(|_, _, cx| cx.stop_propagation());
+            .on_scroll(|_, _, cx| cx.stop_propagation());
         match candidates {
             Some(candidates) => {
                 let candidates_are_empty = candidates.is_empty();
@@ -238,7 +238,7 @@ pub(crate) fn token_edit(config: TokenEditConfig) -> impl IntoElement {
                     let candidate_on_event = on_event.clone();
                     options = options.child(token_edit_candidate(
                         ElementId::NamedChild(
-                            Box::new(id.clone()),
+                            std::sync::Arc::new(id.clone()),
                             format!("candidate-{index}").into(),
                         ),
                         candidate,

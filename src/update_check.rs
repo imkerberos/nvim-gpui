@@ -1,13 +1,5 @@
-use futures::future::BoxFuture;
-use gpui::http_client::{
-    anyhow, http::HeaderValue, AsyncBody, HttpClient, Request, Response, Result as HttpResult, Uri,
-    Url,
-};
-use std::{
-    any::type_name,
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use url::Url;
 
 pub(crate) const REPOSITORY: &str = "imkerberos/nvim-gpui";
 const UPDATE_CHECK_ENDPOINT_ENV: &str = "NVIM_GPUI_UPDATE_CHECK_ENDPOINT";
@@ -38,24 +30,35 @@ pub(crate) fn is_due(last_checked: u64) -> bool {
     last_checked == 0 || unix_timestamp().saturating_sub(last_checked) >= CHECK_INTERVAL.as_secs()
 }
 
-pub(crate) async fn check_latest(http: Arc<dyn HttpClient>) -> Result<Status, String> {
-    let endpoint = configured_endpoint();
-    check_latest_with_endpoint(http, endpoint.as_deref()).await
+#[derive(serde::Deserialize)]
+struct Release {
+    tag_name: String,
+    prerelease: bool,
+    #[serde(default)]
+    draft: bool,
+    assets: Vec<serde::de::IgnoredAny>,
 }
 
-async fn check_latest_with_endpoint(
-    http: Arc<dyn HttpClient>,
-    endpoint: Option<&str>,
-) -> Result<Status, String> {
-    let http = match endpoint {
-        Some(endpoint) => endpoint_http_client(http, endpoint)?,
-        None => http,
-    };
+pub(crate) fn check_latest() -> Result<Status, String> {
+    let endpoint = configured_endpoint()
+        .unwrap_or_else(|| format!("https://api.github.com/repos/{REPOSITORY}/releases"));
+    check_latest_with_endpoint(&endpoint)
+}
 
-    let release = gpui::http_client::github::latest_github_release(REPOSITORY, true, false, http)
-        .await
-        .map_err(|error| error.to_string())?;
-
+fn check_latest_with_endpoint(endpoint: &str) -> Result<Status, String> {
+    let response = reqwest::blocking::Client::builder()
+        .user_agent(concat!("nvim-gpui/", env!("CARGO_PKG_VERSION")))
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .and_then(|client| client.get(endpoint).send())
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .map_err(|error| error.without_url().to_string())?;
+    let releases: Vec<Release> = serde_json::from_reader(std::io::BufReader::new(response))
+        .map_err(|error| format!("invalid GitHub release response: {error}"))?;
+    let release = releases
+        .iter()
+        .find(|r| !r.draft && !r.prerelease && !r.assets.is_empty())
+        .ok_or_else(|| "no stable release with assets found".to_owned())?;
     status_for_tag(&release.tag_name)
 }
 
@@ -64,47 +67,6 @@ fn configured_endpoint() -> Option<String> {
         .ok()
         .map(|endpoint| endpoint.trim().to_owned())
         .filter(|endpoint| !endpoint.is_empty())
-}
-
-fn endpoint_http_client(
-    inner: Arc<dyn HttpClient>,
-    endpoint: &str,
-) -> Result<Arc<dyn HttpClient>, String> {
-    let endpoint = endpoint.parse::<Uri>().map_err(|error| {
-        format!("invalid {UPDATE_CHECK_ENDPOINT_ENV} value {endpoint:?}: {error}")
-    })?;
-    log::debug!(
-        target: "nvim_gpui::update_check",
-        "using update-check endpoint override"
-    );
-    Ok(Arc::new(EndpointHttpClient { inner, endpoint }))
-}
-
-struct EndpointHttpClient {
-    inner: Arc<dyn HttpClient>,
-    endpoint: Uri,
-}
-
-impl HttpClient for EndpointHttpClient {
-    fn type_name(&self) -> &'static str {
-        type_name::<Self>()
-    }
-
-    fn user_agent(&self) -> Option<&HeaderValue> {
-        self.inner.user_agent()
-    }
-
-    fn send(
-        &self,
-        mut request: Request<AsyncBody>,
-    ) -> BoxFuture<'static, HttpResult<Response<AsyncBody>>> {
-        *request.uri_mut() = self.endpoint.clone();
-        self.inner.send(request)
-    }
-
-    fn proxy(&self) -> Option<&Url> {
-        self.inner.proxy()
-    }
 }
 
 fn status_for_tag(tag: &str) -> Result<Status, String> {
@@ -133,86 +95,9 @@ fn release_url(tag: &str) -> String {
     url.to_string()
 }
 
-pub(crate) fn http_client() -> Arc<dyn HttpClient> {
-    Arc::new(ReqwestHttpClient {
-        client: reqwest::blocking::Client::builder()
-            .user_agent(concat!("nvim-gpui/", env!("CARGO_PKG_VERSION")))
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .expect("nvim-gpui update-check HTTP client must initialize"),
-        user_agent: HeaderValue::from_static(concat!("nvim-gpui/", env!("CARGO_PKG_VERSION"))),
-    })
-}
-
-struct ReqwestHttpClient {
-    client: reqwest::blocking::Client,
-    user_agent: HeaderValue,
-}
-
-impl HttpClient for ReqwestHttpClient {
-    fn type_name(&self) -> &'static str {
-        type_name::<Self>()
-    }
-
-    fn user_agent(&self) -> Option<&HeaderValue> {
-        Some(&self.user_agent)
-    }
-
-    fn send(
-        &self,
-        request: Request<AsyncBody>,
-    ) -> BoxFuture<'static, HttpResult<Response<AsyncBody>>> {
-        let (parts, _body) = request.into_parts();
-        let method = match reqwest::Method::from_bytes(parts.method.as_str().as_bytes()) {
-            Ok(method) => method,
-            Err(error) => return Box::pin(async move { Err(error.into()) }),
-        };
-        let uri = parts.uri.to_string();
-        let headers = parts.headers;
-        let client = self.client.clone();
-        let (sender, receiver) = async_channel::bounded(1);
-
-        if let Err(error) = std::thread::Builder::new()
-            .name("nvim-gpui-update-check".to_owned())
-            .spawn(move || {
-                let result = client
-                    .request(method, uri)
-                    .headers(headers)
-                    .send()
-                    .and_then(|response| {
-                        let status = response.status().as_u16();
-                        let body = response.bytes()?;
-                        Ok((status, body))
-                    });
-                let _ = sender.send_blocking(result);
-            })
-        {
-            return Box::pin(async move { Err(error.into()) });
-        }
-
-        Box::pin(async move {
-            let (status, body) = receiver
-                .recv()
-                .await
-                .map_err(|error| anyhow!("update check worker stopped: {error}"))??;
-
-            Ok(Response::builder()
-                .status(status)
-                .body(AsyncBody::from(body.to_vec()))?)
-        })
-    }
-
-    fn proxy(&self) -> Option<&Url> {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        check_latest_with_endpoint, http_client, is_due, release_url, status_for_tag, Status,
-    };
-    use gpui::http_client::{AsyncBody, Request};
+    use super::{check_latest_with_endpoint, is_due, release_url, status_for_tag, Status};
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -268,34 +153,6 @@ mod tests {
     }
 
     #[test]
-    fn blocking_http_client_works_without_a_tokio_context() {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("test listener should bind");
-        let address = listener
-            .local_addr()
-            .expect("test listener should have an address");
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("test server should accept");
-            let mut request = [0; 1024];
-            let bytes_read = stream
-                .read(&mut request)
-                .expect("test server should read the request");
-            assert!(bytes_read > 0, "test server should receive request data");
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
-                .expect("test server should write the response");
-        });
-        let request = Request::builder()
-            .uri(format!("http://localhost:{}/", address.port()))
-            .body(AsyncBody::empty())
-            .expect("test request should build");
-
-        let response = futures_lite::future::block_on(http_client().send(request))
-            .expect("blocking HTTP client should return a response");
-        assert_eq!(response.status().as_u16(), 200);
-        server.join().expect("test server should finish");
-    }
-
-    #[test]
     fn endpoint_override_detects_newer_release() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("test listener should bind");
         let address = listener
@@ -306,7 +163,12 @@ mod tests {
             .strip_prefix('v')
             .expect("test tag should have a v prefix");
         let body = format!(
-            r#"[{{"tag_name":"{tag}","prerelease":false,"assets":[{{"name":"test","browser_download_url":"https://example.com/test","digest":null}}],"tarball_url":"https://example.com/tarball","zipball_url":"https://example.com/zip"}}]"#
+            r#"[
+                {{"tag_name":"draft","draft":true,"prerelease":false,"assets":[{{}}]}},
+                {{"tag_name":"nightly","prerelease":true,"assets":[{{}}]}},
+                {{"tag_name":"empty","prerelease":false,"assets":[]}},
+                {{"tag_name":"{tag}","prerelease":false,"assets":[{{"name":"test"}}]}}
+            ]"#
         );
         let server = thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("test server should accept");
@@ -327,11 +189,8 @@ mod tests {
         });
         let endpoint = format!("http://localhost:{}/fake/releases", address.port());
 
-        let status = futures_lite::future::block_on(check_latest_with_endpoint(
-            http_client(),
-            Some(&endpoint),
-        ))
-        .expect("endpoint override should return a status");
+        let status = check_latest_with_endpoint(&endpoint)
+            .expect("endpoint override should return a status");
 
         assert_eq!(
             status,

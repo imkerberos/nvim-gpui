@@ -913,14 +913,6 @@ fn clipped_cell_range(
     (first, last)
 }
 
-impl IntoElement for GridElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for GridElement {
     type RequestLayoutState = ();
     type PrepaintState = GridPrepaintState;
@@ -992,7 +984,7 @@ impl Element for GridElement {
             // order so GPUI need not insert every rectangle into its bounds
             // tree on every cursor animation frame. Keep glyphs in a separate
             // phase: their overhang can overlap neighboring rows.
-            window.paint_layer(bounds, |window| {
+            window.paint_layer(|window| {
                 for row in &prepaint.cached_rows {
                     Self::paint_backgrounds(row, bounds.origin, window);
                 }
@@ -1542,7 +1534,14 @@ impl GridElement {
                 });
                 window.with_content_mask(mask, |window| {
                     text.line
-                        .paint(text.origin + offset, self.line_height, window, cx)
+                        .paint(
+                            text.origin + offset,
+                            self.line_height,
+                            gpui::TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        )
                         .expect("failed to paint grid text");
                 });
             }

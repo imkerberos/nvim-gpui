@@ -104,14 +104,6 @@ pub struct CursorPrepaintState {
     glyph: Option<ShapedLine>,
 }
 
-impl IntoElement for CursorElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for CursorElement {
     type RequestLayoutState = ();
     type PrepaintState = CursorPrepaintState;
@@ -266,7 +258,14 @@ impl Element for CursorElement {
                     bounds.origin.y + self.line_height * position.row,
                 );
                 glyph
-                    .paint(origin, self.line_height, window, _cx)
+                    .paint(
+                        origin,
+                        self.line_height,
+                        gpui::TextAlign::Left,
+                        None,
+                        window,
+                        _cx,
+                    )
                     .expect("failed to paint cursor glyph");
             }
         });

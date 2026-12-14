@@ -6,10 +6,8 @@ use std::{
 
 /// Runs GPUI startup while preserving the original panic payload and backtrace.
 ///
-/// GPUI 0.2.2 initializes the Linux platform from `Application::new()` and uses
-/// `unwrap` for some platform errors, so the application cannot observe those
-/// failures as a regular `Result`. Report useful context before handing the
-/// panic back to Rust's normal panic hook.
+/// gpui_platform::application returns Application directly. Linux event-loop
+/// setup can still panic before a window can report an initialization error.
 pub(crate) fn run_with_diagnostics<F, T>(operation: F) -> T
 where
     F: FnOnce() -> T,
@@ -31,7 +29,10 @@ enum FailureKind {
 }
 
 fn classify_failure(message: &str) -> FailureKind {
-    if message.contains("NoSupportedDeviceFound") {
+    if message.contains("NoSupportedDeviceFound")
+        || message.contains("No GPU adapter")
+        || message.contains("Failed to create wgpu device")
+    {
         FailureKind::NoSupportedDeviceFound
     } else if message.contains("NoWaylandLib") {
         FailureKind::NoWaylandLib
@@ -49,10 +50,13 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 }
 
 pub(crate) fn report_panic(payload: &(dyn Any + Send)) {
-    let message = panic_message(payload);
+    report_failure(panic_message(payload));
+}
+
+pub(crate) fn report_failure(message: &str) {
     let failure_kind = classify_failure(message);
 
-    eprintln!("[nvim-gpui] GPUI startup failed; diagnostic context follows.");
+    eprintln!("[nvim-gpui] GPUI startup failed: {message}");
     eprintln!(
         "[nvim-gpui] platform: {} | architecture: {}",
         env::consts::OS,
@@ -68,11 +72,7 @@ pub(crate) fn report_panic(payload: &(dyn Any + Send)) {
     match failure_kind {
         FailureKind::NoSupportedDeviceFound => report_gpu_hints(),
         FailureKind::NoWaylandLib => report_wayland_hints(),
-        FailureKind::Other => {
-            eprintln!(
-                "[nvim-gpui] The original startup error and error chain will be re-raised below unchanged; set RUST_BACKTRACE=full for a full backtrace."
-            );
-        }
+        FailureKind::Other => {}
     }
 }
 
@@ -87,16 +87,13 @@ fn environment_value(name: &str) -> String {
 
 fn report_gpu_hints() {
     eprintln!(
-        "[nvim-gpui] No supported Vulkan GPU device was found. Run `vulkaninfo --summary` to inspect the Vulkan loader, device, and driver."
+        "[nvim-gpui] GPU initialization failed. Check the Vulkan and OpenGL drivers. Run `vulkaninfo --summary` to inspect the Vulkan loader, device, and driver."
     );
     eprintln!(
         "[nvim-gpui] Arch Linux driver candidates: AMD=`vulkan-radeon`, Intel=`vulkan-intel`, NVIDIA=`nvidia-utils` (or the matching `nvidia`/`nvidia-open` driver package)."
     );
     eprintln!(
         "[nvim-gpui] Install only the package matching the actual GPU and kernel, then run `vulkaninfo --summary` again."
-    );
-    eprintln!(
-        "[nvim-gpui] The original startup error and error chain will be re-raised below unchanged; set RUST_BACKTRACE=full for a full backtrace."
     );
 }
 
@@ -110,9 +107,6 @@ fn report_wayland_hints() {
     eprintln!(
         "[nvim-gpui] To temporarily test X11, run `WAYLAND_DISPLAY=\"\" ./nvim-gpui` with a valid `DISPLAY`."
     );
-    eprintln!(
-        "[nvim-gpui] The original startup error and error chain will be re-raised below unchanged; set RUST_BACKTRACE=full for a full backtrace."
-    );
 }
 
 #[cfg(test)]
@@ -125,6 +119,20 @@ mod tests {
             classify_failure("Unable to init GPU context: NoSupportedDeviceFound"),
             FailureKind::NoSupportedDeviceFound
         );
+    }
+
+    #[test]
+    fn classifies_wgpu_adapter_errors() {
+        for message in [
+            "No GPU adapters found",
+            "No GPU adapter found that can configure the display surface",
+            "Failed to create wgpu device: lost",
+        ] {
+            assert_eq!(
+                classify_failure(message),
+                FailureKind::NoSupportedDeviceFound
+            );
+        }
     }
 
     #[test]

@@ -11,10 +11,7 @@ use crate::{settings, update_check};
 use gpui::{point, AppContext, Context};
 #[cfg(test)]
 use std::rc::Rc;
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 const MODIFIED_BUFFERS_LUA: &str = r#"
 local modified = {}
@@ -37,7 +34,6 @@ end, { desc = "Open the nvim-gpui settings window" })
 "#;
 
 impl NvimGpui {
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         connection: ConnectionSpec,
         cx: &mut Context<Self>,
@@ -45,7 +41,6 @@ impl NvimGpui {
         app_settings: settings::Settings,
         startup_maximized: bool,
         logger: Option<flexi_logger::LoggerHandle>,
-        update_http_client: Arc<dyn gpui::http_client::HttpClient>,
     ) -> Self {
         let mut this = Self {
             window: WindowRuntime {
@@ -59,7 +54,6 @@ impl NvimGpui {
                     ..Session::default()
                 },
                 settings: app_settings,
-                update_http_client: Some(update_http_client),
                 logger,
                 ..AppState::default()
             },
@@ -97,18 +91,9 @@ impl NvimGpui {
         self.app.update_status = update_check::Status::Checking;
         cx.notify();
 
-        let Some(http) = self.app.update_http_client.clone() else {
-            self.app.update_status = update_check::Status::Failed(
-                "update checks are unavailable in this application context".to_owned(),
-            );
-            cx.notify();
-            return;
-        };
-
         log::debug!(target: "nvim_gpui::update_check", "checking for updates");
-        let request = cx.background_spawn(async move { update_check::check_latest(http).await });
         self.app.update_check_task = Some(cx.spawn(async move |weak, cx| {
-            let status = request
+            let status = blocking::unblock(update_check::check_latest)
                 .await
                 .unwrap_or_else(update_check::Status::Failed);
             let _ = weak.update(cx, |view, cx| {
@@ -246,12 +231,7 @@ impl NvimGpui {
                 let Some(source) = weak.upgrade() else {
                     break;
                 };
-                if cx
-                    .update(|cx| crate::gui::open_settings_window(source, cx))
-                    .is_err()
-                {
-                    break;
-                }
+                cx.update(|cx| crate::gui::open_settings_window(source, cx));
             }
         }));
     }
@@ -269,12 +249,7 @@ impl NvimGpui {
         let set_requests = requests;
         self.app.session.clipboard_task = Some(cx.spawn(async move |_weak, cx| {
             while let Ok(request) = request_queue.recv().await {
-                if cx
-                    .update(|app| crate::app::clipboard::handle_on_ui_thread(app, request))
-                    .is_err()
-                {
-                    break;
-                }
+                cx.update(|app| crate::app::clipboard::handle_on_ui_thread(app, request));
             }
         }));
 

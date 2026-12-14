@@ -151,7 +151,9 @@ impl NvimGpui {
         let generation = self.window.file_drop_notice_generation;
         self.window.file_drop_notice = Some(REMOTE_FILE_DROP_NOTICE.to_owned());
         self.window.file_drop_notice_task = Some(cx.spawn(async move |weak, cx| {
-            gpui::Timer::after(FILE_DROP_NOTICE_DURATION).await;
+            cx.background_executor()
+                .timer(FILE_DROP_NOTICE_DURATION)
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 if this.window.file_drop_notice_generation == generation {
                     this.window.file_drop_notice = None;

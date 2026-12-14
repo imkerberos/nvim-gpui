@@ -174,19 +174,19 @@ impl SettingsWindow {
             },
         });
         self.open_combo = None;
-        self.start_font_scan(window, cx);
-        self.font_chain_focus_handles[field.index()].focus(window);
+        self.start_font_scan(cx);
+        self.font_chain_focus_handles[field.index()].focus(window, cx);
         cx.notify();
     }
 
-    fn start_font_scan(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn start_font_scan(&mut self, cx: &mut Context<Self>) {
         if self.monospace_families.is_some() && self.unicode_families.is_some()
             || self.font_scan_task.is_some()
         {
             return;
         }
 
-        let text_system = window.text_system().clone();
+        let text_system = cx.text_system().clone();
         let scan = cx.background_spawn(async move { system_font_families(&text_system) });
         self.font_scan_task = Some(cx.spawn(async move |this, cx| {
             let (monospace_families, unicode_families) = scan.await;
@@ -537,7 +537,7 @@ impl SettingsWindow {
         match event {
             TextInputMouseEvent::Down { index, shift } => {
                 edit.state.input.begin_mouse_selection(index, shift);
-                self.font_chain_focus_handles[field.index()].focus(window);
+                self.font_chain_focus_handles[field.index()].focus(window, cx);
             }
             TextInputMouseEvent::Drag { index } => edit.state.input.extend_mouse_selection(index),
             TextInputMouseEvent::Up => edit.state.input.end_mouse_selection(),
