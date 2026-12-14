@@ -161,10 +161,9 @@ pub(super) fn font_with_fallback(mut base_font: Font, fallback_families: &[Strin
     }
     let mut fallback_families = fallback_families.to_vec();
     if let Some(fallbacks) = base_font.fallbacks.as_ref() {
-        let existing_fallbacks = fallbacks.fallback_list().to_vec();
-        for family in existing_fallbacks {
-            if !fallback_families.iter().any(|item| item == &family) {
-                fallback_families.push(family);
+        for family in fallbacks.fallback_list() {
+            if !fallback_families.contains(family) {
+                fallback_families.push(family.clone());
             }
         }
     }
@@ -408,6 +407,23 @@ impl ShapedLineCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbol_cascade_preserves_style_and_existing_fallback_order() {
+        let primary = font("Primary").bold().italic();
+        let base = font_with_fallback(
+            primary.clone(),
+            &["Wide".into(), "Symbols".into(), "Emoji".into()],
+        );
+        let resolved = font_with_fallback(base, &["Symbols".into()]);
+        assert_eq!(resolved.family, primary.family);
+        assert_eq!(resolved.weight, primary.weight);
+        assert_eq!(resolved.style, primary.style);
+        assert_eq!(
+            resolved.fallbacks.unwrap().fallback_list(),
+            ["Symbols", "Wide", "Emoji"]
+        );
+    }
 
     #[test]
     fn font_style_cache_keeps_four_styles_per_font_chain() {

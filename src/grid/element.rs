@@ -10,7 +10,7 @@ struct PendingText {
     render_start: usize,
     render_end: usize,
     text: String,
-    runs: Vec<StyledTextRun>,
+    style: ShapingStyle,
     // A Nerd/wide cell must remain a shaping boundary on both sides. Its
     // fallback glyph advance is not necessarily the terminal cell advance,
     // so ordinary text after it must start a fresh shaped line.
@@ -51,8 +51,7 @@ fn push_grid_underline(underlines: &mut Vec<GridUnderline>, next: GridUnderline)
     underlines.push(next);
 }
 
-struct CellFontRun {
-    len: usize,
+struct CellFont {
     font: Font,
     size: Pixels,
 }
@@ -387,7 +386,7 @@ impl GridElement {
         (start, end)
     }
 
-    fn font_runs_for_cell(
+    fn font_for_cell(
         &mut self,
         window: &Window,
         cell: &VisualCell,
@@ -395,7 +394,7 @@ impl GridElement {
         normal_font_size: Pixels,
         bold: bool,
         italic: bool,
-    ) -> Vec<CellFontRun> {
+    ) -> CellFont {
         let style = FontStyleKind::from_attributes(bold, italic);
         let (role, size) = if cell.kind == VisualCellKind::WideCharacter {
             self.wide_font
@@ -444,198 +443,70 @@ impl GridElement {
         };
 
         if cell.kind != VisualCellKind::NerdSymbol {
-            #[cfg(not(target_os = "linux"))]
-            {
-                let mut selection = None;
-                let mut mixed = false;
-                if !fallback_families.is_empty() {
-                    for character in cell
-                        .text
-                        .chars()
-                        .filter(|character| !is_grapheme_control(*character))
-                    {
-                        let current = self.font_selection_for_character(
-                            window,
-                            role,
-                            &primary_font,
-                            fallback_families,
-                            bold,
-                            italic,
-                            character,
-                        );
-                        mixed |= selection.is_some_and(|previous| previous != current);
-                        selection = Some(current);
-                    }
-                }
-                return vec![CellFontRun {
-                    len: cell.text.len(),
-                    font: if mixed {
-                        base_font
-                    } else {
-                        style_variants
-                            .selected_font(style, selection.unwrap_or(FontSelection::Primary))
-                    },
-                    size,
-                }];
-            }
-
-            #[cfg(target_os = "linux")]
-            {
-                if fallback_families.is_empty() {
-                    return vec![CellFontRun {
-                        len: cell.text.len(),
-                        font: base_font,
-                        size,
-                    }];
-                }
-
-                let selections = cell
+            let mut selection = None;
+            let mut mixed = false;
+            if !fallback_families.is_empty() {
+                for character in cell
                     .text
-                    .char_indices()
-                    .filter(|&(_, character)| !is_grapheme_control(character))
-                    .map(|(offset, character)| {
-                        (
-                            offset,
-                            self.font_selection_for_character(
-                                window,
-                                role,
-                                &primary_font,
-                                fallback_families,
-                                bold,
-                                italic,
-                                character,
-                            ),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let selection = selections
-                    .first()
-                    .map(|(_, selection)| *selection)
-                    .unwrap_or(FontSelection::Primary);
-
-                if selections.iter().all(|(_, current)| *current == selection) {
-                    return vec![CellFontRun {
-                        len: cell.text.len(),
-                        font: style_variants.selected_font(style, selection),
-                        size,
-                    }];
+                    .chars()
+                    .filter(|character| !is_grapheme_control(*character))
+                {
+                    let current = self.font_selection_for_character(
+                        window,
+                        role,
+                        &primary_font,
+                        fallback_families,
+                        bold,
+                        italic,
+                        character,
+                    );
+                    mixed |= selection.is_some_and(|previous| previous != current);
+                    selection = Some(current);
                 }
-
-                // GPUI's Linux text backend does not pass Font.fallbacks to
-                // cosmic-text. Split a mixed grapheme into explicit font runs
-                // so the selected application chain is still honored.
-                let mut runs = Vec::new();
-                let mut start = 0;
-                let mut current = selection;
-                for (offset, next) in selections.into_iter().skip(1) {
-                    if next != current {
-                        runs.push(CellFontRun {
-                            len: offset - start,
-                            font: style_variants.selected_font(style, current),
-                            size,
-                        });
-                        start = offset;
-                        current = next;
-                    }
-                }
-                runs.push(CellFontRun {
-                    len: cell.text.len() - start,
-                    font: style_variants.selected_font(style, current),
-                    size,
-                });
-                return runs;
             }
+            return CellFont {
+                font: if mixed {
+                    base_font
+                } else {
+                    style_variants.selected_font(style, selection.unwrap_or(FontSelection::Primary))
+                },
+                size,
+            };
         }
 
-        let Some(character) = cell.text.chars().next() else {
-            return vec![CellFontRun {
-                len: cell.text.len(),
+        let Some((family, fallback_size)) = self.nerd_fallback_font.as_ref() else {
+            return CellFont {
                 font: base_font,
                 size,
-            }];
+            };
         };
-        let Some((fallback_family, fallback_size)) = self.nerd_fallback_font.as_ref() else {
-            return vec![CellFontRun {
-                len: cell.text.len(),
-                font: base_font,
-                size,
-            }];
-        };
-
-        #[cfg(target_os = "linux")]
-        if self.nerd_fallback_mode == FallbackMode::Auto
-            && self
-                .glyph_coverage_cache
-                .borrow_mut()
-                .contains(window, &base_font, character)
-        {
-            return vec![CellFontRun {
-                len: cell.text.len(),
-                font: base_font,
-                size,
-            }];
-        }
-
-        #[cfg(any(target_os = "linux", target_os = "windows"))]
-        if self.nerd_fallback_mode != FallbackMode::None {
-            // GPUI 0.2.2 cannot use an explicit Font.fallbacks chain on
-            // Linux, and bundled Nerd Fonts live in a separate in-memory
-            // collection on Windows. Resolve the symbol font directly on
-            // both platforms so the bundled glyph is addressable.
-            return vec![CellFontRun {
-                len: cell.text.len(),
-                font: styled_font(font(fallback_family.clone()), bold, italic),
-                size: *fallback_size,
-            }];
-        }
-
-        match self.nerd_fallback_mode {
-            FallbackMode::None => {
-                return vec![CellFontRun {
-                    len: cell.text.len(),
-                    font: base_font,
-                    size,
-                }]
-            }
-            FallbackMode::Auto => {
-                if self
+        let use_symbols = match self.nerd_fallback_mode {
+            FallbackMode::None => false,
+            FallbackMode::Auto => cell.text.chars().next().is_some_and(|ch| {
+                !self
                     .glyph_coverage_cache
                     .borrow_mut()
-                    .contains(window, &base_font, character)
-                {
-                    return vec![CellFontRun {
-                        len: cell.text.len(),
-                        font: base_font,
-                        size,
-                    }];
-                }
-            }
-            FallbackMode::Force => {}
+                    .contains(window, &primary_font, ch)
+            }),
+            FallbackMode::Force => true,
+        };
+        if !use_symbols {
+            return CellFont {
+                font: base_font,
+                size,
+            };
         }
 
-        // Keep the primary font as the requested face. GPUI's macOS and
-        // Windows backends then pass this explicit cascade to CoreText or
-        // DirectWrite, allowing the symbol-only font to supply just the
-        // missing glyph. Resolving Symbols Nerd Font as a standalone font
-        // would fail on GPUI 0.2.2 because that font intentionally has no
-        // ordinary `m` glyph.
-        let mut fallback_families = vec![fallback_family.clone()];
-        if let Some(fallbacks) = base_font.fallbacks.as_ref() {
-            fallback_families.extend(
-                fallbacks
-                    .fallback_list()
-                    .iter()
-                    .filter(|family| family.as_str() != fallback_family)
-                    .cloned(),
-            );
-        }
-        let mut fallback_font = base_font;
-        fallback_font.fallbacks = Some(FontFallbacks::from_fonts(fallback_families));
-        vec![CellFontRun {
-            len: cell.text.len(),
-            font: fallback_font,
+        // DirectWrite builds cascades from the system collection only.
+        #[cfg(target_os = "windows")]
+        let symbol_font = styled_font(font(family.clone()), bold, italic);
+        // CoreText and cosmic-text reject primary faces without an 'm'.
+        #[cfg(not(target_os = "windows"))]
+        let symbol_font = font_with_fallback(base_font, std::slice::from_ref(family));
+        CellFont {
+            font: symbol_font,
             size: *fallback_size,
-        }]
+        }
     }
 
     fn ensure_font_styles(&mut self, role: FontRole, primary: Font) {
@@ -754,7 +625,7 @@ impl GridElement {
         }
 
         let (normal_font, normal_font_size) = self.normal_font(window);
-        let cell_font_runs = self.font_runs_for_cell(
+        let run = self.font_for_cell(
             window,
             &cell,
             &normal_font,
@@ -776,19 +647,16 @@ impl GridElement {
             thickness: px(1.0),
             color: Some(foreground),
         });
-        let runs: Vec<_> = cell_font_runs
-            .into_iter()
-            .map(|run| StyledTextRun {
-                len: run.len,
-                style: ShapingStyle {
-                    font: run.font,
-                    font_size: run.size,
-                    foreground,
-                    underline,
-                    strikethrough,
-                },
-            })
-            .collect();
+        let runs = vec![StyledTextRun {
+            len: cell.text.len(),
+            style: ShapingStyle {
+                font: run.font,
+                font_size: run.size,
+                foreground,
+                underline,
+                strikethrough,
+            },
+        }];
         let line = self
             .shaping_cache
             .borrow_mut()
@@ -1203,10 +1071,10 @@ impl GridElement {
                 || is_kitty_placeholder(&cell.text)
                 || attrs.conceal
                 || (attrs.blink && !blink_visible(self.cursor_blink_started_at, now, 0, 500, 500)));
-            let styles = if !visible_text {
+            let style = if !visible_text {
                 None
             } else {
-                let cell_font_runs = self.font_runs_for_cell(
+                let run = self.font_for_cell(
                     window,
                     &cell,
                     &normal_font,
@@ -1218,23 +1086,14 @@ impl GridElement {
                     thickness: px(1.0),
                     color: Some(resolved.special),
                 });
-                Some(
-                    cell_font_runs
-                        .into_iter()
-                        .map(|run| StyledTextRun {
-                            len: run.len,
-                            style: ShapingStyle {
-                                font: run.font,
-                                font_size: run.size,
-                                foreground,
-                                // Grid decorations span terminal cells, including
-                                // separate wide-glyph shaping groups.
-                                underline: None,
-                                strikethrough,
-                            },
-                        })
-                        .collect::<Vec<_>>(),
-                )
+                Some(ShapingStyle {
+                    font: run.font,
+                    font_size: run.size,
+                    foreground,
+                    // Grid decorations span terminal cells, including wide glyphs.
+                    underline: None,
+                    strikethrough,
+                })
             };
             let origin = point(
                 bounds.origin.x + cell_width * render_start,
@@ -1287,7 +1146,7 @@ impl GridElement {
                 )
             });
 
-            if let Some(cell_runs) = styles {
+            if let Some(style) = style {
                 let can_merge = cell.kind == VisualCellKind::Text
                     && cell.grid_len == 1
                     && pending_text.as_ref().is_some_and(|pending| {
@@ -1301,11 +1160,7 @@ impl GridElement {
                             // row containing trailing cells is shaped as one
                             // line. The row cache still combines adjacent
                             // cells with the same style.
-                            && pending.runs.last().is_some_and(|last| {
-                                cell_runs
-                                    .first()
-                                    .is_some_and(|first| last.style == first.style)
-                            })
+                            && pending.style == style
                     });
                 if can_merge {
                     let pending = pending_text
@@ -1313,12 +1168,6 @@ impl GridElement {
                         .expect("a mergeable cell must have pending text");
                     pending.text.push_str(&cell.text);
                     pending.render_end = render_start + cell.grid_len;
-                    for cell_run in cell_runs {
-                        match pending.runs.last_mut() {
-                            Some(last) if last.style == cell_run.style => last.len += cell_run.len,
-                            _ => pending.runs.push(cell_run),
-                        }
-                    }
                 } else {
                     if let Some(pending) = pending_text.take() {
                         text_groups.push(pending);
@@ -1328,7 +1177,7 @@ impl GridElement {
                         render_start,
                         render_end: render_start + cell.grid_len,
                         text: cell.text.to_string(),
-                        runs: cell_runs,
+                        style,
                         mergeable: cell.kind == VisualCellKind::Text,
                         in_viewport,
                     });
@@ -1442,11 +1291,15 @@ impl GridElement {
                     bounds.origin.y
                         + self.line_height * pending.row.saturating_sub(render_row_start),
                 ) + self.offset_for_cell(pending.row, pending.render_start);
+                let run = StyledTextRun {
+                    len: pending.text.len(),
+                    style: pending.style,
+                };
                 let text: SharedString = pending.text.into();
                 let line = self
                     .shaping_cache
                     .borrow_mut()
-                    .shape_line(window, text, pending.runs);
+                    .shape_line(window, text, vec![run]);
                 PaintedText {
                     line,
                     origin,
