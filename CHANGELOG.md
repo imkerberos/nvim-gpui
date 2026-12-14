@@ -2,7 +2,7 @@
 
 All notable changes to nvim-gpui are documented here.
 
-## [Unreleased]
+## [0.9.0-dev] - Unreleased
 
 ### Changed
 

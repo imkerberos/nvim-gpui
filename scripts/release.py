@@ -101,6 +101,13 @@ def metadata_files(root: Path) -> dict[Path, str]:
     }
 
 
+def stable_only_files(root: Path, version: str) -> tuple[Path, ...]:
+    # Nightly drafts have no Homebrew download URL or Fedora RPM.
+    if version.endswith("-dev"):
+        return (root / "Casks/nvim-gpui.rb", root / "packaging/fedora/nvim-gpui.spec")
+    return ()
+
+
 def synchronized_versions(root: Path) -> dict[Path, str]:
     files = metadata_files(root)
     versions = {
@@ -136,6 +143,8 @@ def synchronized_versions(root: Path) -> dict[Path, str]:
             fail(f"Info.plist has no {key} field")
         versions[root / "packaging" / "macos" / f"Info.plist:{key}"] = match.group(1)
 
+    for path in stable_only_files(root, versions[root / "Cargo.toml"]):
+        del versions[path]
     return versions
 
 
@@ -220,6 +229,8 @@ def prepare(root: Path, raw_version: str) -> None:
         )
     updates[root / "packaging" / "macos" / "Info.plist"] = plist
 
+    for path in stable_only_files(root, version):
+        del updates[path]
     for path, content in updates.items():
         if content != files[path]:
             write(path, content)

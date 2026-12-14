@@ -147,7 +147,7 @@ shlib_depends="$(
 
 cat > "$package_root/DEBIAN/control" <<EOF
 Package: nvim-gpui
-Version: $version
+Version: ${version/%-dev/~dev}
 Section: editors
 Priority: optional
 Architecture: $deb_arch
