@@ -2,8 +2,7 @@
 
 All notable changes to nvim-gpui are documented here.
 
-## [0.9.0-dev] - Unreleased
-
+## [0.9.0] - 2026-12-14
 ### Changed
 
 - Migrated to standalone GPUI 0.3.0 and asynchronous window creation.
