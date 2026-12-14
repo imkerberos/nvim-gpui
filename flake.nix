@@ -5,7 +5,12 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
   };
 
-  outputs = { nixpkgs, ... }:
+  inputs.rust-overlay = {
+    url = "github:oxalica/rust-overlay";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { nixpkgs, rust-overlay, ... }:
     let
       systems = [
         "aarch64-darwin"
@@ -18,7 +23,7 @@
     in {
       devShells = forAllSystems (system:
         let
-          pkgs = import nixpkgs { inherit system; };
+          pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
           linuxLibraries = with pkgs; [
               fontconfig
               freetype
@@ -39,8 +44,7 @@
         in {
           default = pkgs.mkShell {
             packages = with pkgs; [
-              cargo
-              clippy
+              (rust-bin.stable."1.100.1".minimal.override { extensions = [ "rust-analyzer" "rustfmt" "clippy" ]; })
               cmake
               gh
               git
@@ -50,9 +54,6 @@
               imagemagick
               python3
               rimeStarterData
-              rust-analyzer
-              rustc
-              rustfmt
             ];
 
             buildInputs = nativeLibraries
