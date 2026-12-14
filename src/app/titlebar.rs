@@ -139,7 +139,7 @@ pub(crate) fn themed_titlebar(
     let title_area = title_area.on_mouse_down(MouseButton::Left, |event, window, _cx| {
         window.prevent_default();
         if event.click_count == 2 {
-            window.zoom_window();
+            crate::platform::toggle_window_zoom(window);
         } else {
             crate::platform::start_window_move(window);
         }
